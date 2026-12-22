@@ -32,6 +32,9 @@ public class shooterTest extends OpMode {
             (SERVO_GEAR_TEETH / SHAFT2_IN_TEETH) * (SHAFT2_OUT_TEETH / RING_GEAR_TEETH);
 
 
+
+
+
     private static final double TURRET_POWER = 1.0; // Full speed of the servo
     private static final double TURRET_LIMIT_DEGREES = 60; // Turret stops at +60 (CW) and -60 (CCW) from where it started
     private static final double ENCODER_MAX_VOLTS = 3.3; // Voltage the Axon 4th wire reads at the top of one turn
@@ -39,6 +42,10 @@ public class shooterTest extends OpMode {
 
 
 
+
+    private CRServo turret;
+    private AnalogInput turretEncoder;
+    private double servoZeroAngle; // Servo shaft angle (0-360) when the turret was zeroed
 
 
 
@@ -50,19 +57,31 @@ public class shooterTest extends OpMode {
 
         Shooter = hardwareMap.get(DcMotorEx.class, "Shooter");
 
+        Shooter.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
         Shooter.setDirection(DcMotor.Direction.REVERSE);
         Shooter.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
         telemetry.addData("Status", "Initialized");
         telemetry.update();
+        turret = hardwareMap.get(CRServo.class, "pollen_turret");
+        turretEncoder = hardwareMap.get(AnalogInput.class, "pollen_turret_encoder");
+        turret.setDirection(DcMotorSimple.Direction.FORWARD);
+        zeroTurret();
 
     }
 
     @Override
     public void init_loop() {
+
+
+        telemetry.addData("Turret Angle", "%.1f", getTurretAngle());
+
     }
 
     @Override
     public void start() {
+
+        zeroTurret();
+
     }
 
     @Override
@@ -83,10 +102,20 @@ public class shooterTest extends OpMode {
 
         Shooter.setVelocity(shooterOn ? targetVelocity : 0);
 
+        double turretAngle = getTurretAngle();
+        if (gamepad1.dpad_left && turretAngle > -TURRET_LIMIT_DEGREES) {
+            turret.setPower(-TURRET_POWER); // CCW, until it reaches -60
+        } else if (gamepad1.dpad_right && turretAngle < TURRET_LIMIT_DEGREES) {
+            turret.setPower(TURRET_POWER);  // CW, until it reaches +60
+        } else {
+            turret.setPower(0);
+        }
+
+
         boolean readyToShoot = shooterOn //Whatever happens, dont get rid of this
                 && Math.abs(Shooter.getVelocity() - targetVelocity) < LAUNCHER_VELOCITY_TOLERANCE;
 
-        telemetry.addData("Controls", "Y = on/off, D-pad up/down = +/- 50 RPM");
+        telemetry.addData("Controls", "Y = on/off, D-pad up/down = +/- 50 RPM, left/right = turret");
         telemetry.addData("Shooter On", shooterOn);
         telemetry.addData("Shooter Ready", readyToShoot);
         telemetry.addData("Shooter Velocity", Shooter.getVelocity()); //future reference, always leave telemetry on the bottom
@@ -94,5 +123,38 @@ public class shooterTest extends OpMode {
         telemetry.addData("Target RPM", "%.0f", targetRpm);
         telemetry.addData("Target Flywheel RPM", "%.0f", targetRpm / FLYWHEEL_GEAR_RATIO);
         telemetry.addData("Flywheel RPM", "%.0f", Shooter.getVelocity() * 60.0 / LAUNCHER_TICKS_PER_REV / FLYWHEEL_GEAR_RATIO);
+        telemetry.addData("Turret Angle", "%.1f", turretAngle);
+        telemetry.addData("Turret Encoder Volts", "%.3f", turretEncoder.getVoltage());
+
+
     }
+
+
+
+    // Servo shaft angle from the Axon's 4th wire: 0 volts = 0 degrees, ENCODER_MAX_VOLTS = 360 degrees
+    private double readServoAngle() {
+        return turretEncoder.getVoltage() / ENCODER_MAX_VOLTS * 360.0;
+    }
+
+    // Makes the current turret position read 0
+    private void zeroTurret() {
+        servoZeroAngle = readServoAngle();
+    }
+
+    // Turret degrees from the zero point: + is CW, - is CCW
+    private double getTurretAngle() {
+        double servoChange = readServoAngle() - servoZeroAngle;
+        // The reading jumps from 360 back to 0 at one spot on the shaft.
+        // If the zero point is near that spot, this keeps a small move from looking like a whole turn.
+        if (servoChange > 180) {
+            servoChange -= 360;
+        } else if (servoChange < -180) {
+            servoChange += 360;
+        }
+        return servoChange * TURRET_DEGREES_PER_SERVO_DEGREE * ENCODER_DIRECTION;
+    }
+
+
+
+
 }
